@@ -1,4 +1,4 @@
-async function request(method, path, body) {
+async function send(method, path, body) {
   const options = { method, headers: {} };
   if (body instanceof FormData) {
     options.body = body;
@@ -14,11 +14,47 @@ async function request(method, path, body) {
     throw new Error("Cannot reach the backend. Is it running on port 8000?");
   }
 
-  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
     throw new Error(data.detail ? String(data.detail) : `Request failed (${response.status})`);
   }
-  return data;
+  return response;
+}
+
+async function request(method, path, body) {
+  const response = await send(method, path, body);
+  return response.json().catch(() => ({}));
+}
+
+async function requestFile(method, path, body, fallbackName) {
+  const response = await send(method, path, body);
+  const filename = filenameFrom(response.headers.get("Content-Disposition")) || fallbackName;
+  return { blob: await response.blob(), filename };
+}
+
+function filenameFrom(header) {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header || "");
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim());
+    } catch {
+      // Badly encoded name: use the plain one below.
+    }
+  }
+  const plain = /filename="([^"]+)"|filename=([^;]+)/i.exec(header || "");
+  return plain ? (plain[1] || plain[2]).trim() : "";
+}
+
+export function saveFile({ blob, filename }) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Safari needs the URL for a moment after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 export const api = {
@@ -43,6 +79,10 @@ export const api = {
   referralLinks: (job) =>
     request("POST", "/api/referrals", { company: job.company, title: job.title, company_domain: job.company_domain || "" }),
   apolloPeople: (query) => request("POST", "/api/referrals/apollo", query),
+  checkResume: (query) => request("POST", "/api/cv/check", query),
+  editResume: (query) => request("POST", "/api/cv/edit", query),
+  downloadSavedResume: (key) => requestFile("POST", "/api/cv/saved/download", { key }, "resume.pdf"),
+  downloadResume: (query) => requestFile("POST", "/api/cv/download", query, "resume.pdf"),
   unhideCompany: (name) => request("DELETE", `/api/blacklist/companies/${encodeURIComponent(name)}`),
 };
 

@@ -42,6 +42,8 @@ DEFAULT_STORE = {
     "blacklist_companies": [],
     "applied": {},
     "referral": {"college": "", "apollo_api_key": ""},
+    "confirmed_skills": [],
+    "cvmaker_resumes": {},
 }
 
 
@@ -89,4 +91,13 @@ def load_results():
 
 def save_results(results):
     with _lock:
+        _write(RESULTS_FILE, results)
+
+
+def save_description(key, text):
+    with _lock:
+        results = _read(RESULTS_FILE, {"jobs": []})
+        for job in results.get("jobs", []):
+            if job["key"] == key:
+                job["description"] = text
         _write(RESULTS_FILE, results)

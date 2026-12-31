@@ -110,7 +110,7 @@ def score_job(job, profile, settings):
     score = title_points + skill_points + exp_points + seniority_penalty(title, my_years)
     score = max(0, min(100, score))
 
-    result = {k: v for k, v in job.items() if k != "description"}
+    result = dict(job)
     result["score"] = score
     result["matched_skills"] = matched[:10]
     result["experience"] = exp_label

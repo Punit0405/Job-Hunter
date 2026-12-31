@@ -5,11 +5,13 @@ from typing import List, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import cvmaker
 import storage
+from descriptions import find_description
 from referrals import PEOPLE_GROUPS, apollo_people, build_links, guess_domain
 from resume import build_profile
 from search import is_hidden, run_search
@@ -79,6 +81,25 @@ class Company(BaseModel):
     name: str
 
 
+class JobKey(BaseModel):
+    key: str
+
+
+class ResumeCheck(BaseModel):
+    key: str
+    text: str = ""
+    ai: bool = False
+    fresh: bool = False
+
+
+class ResumeDownload(BaseModel):
+    key: str
+    text: str = ""
+    extra: List[str] = []
+    confirmed: List[str] = []
+    skip: List[str] = []
+
+
 def public_profile(profile):
     if not profile:
         return None
@@ -87,7 +108,8 @@ def public_profile(profile):
 
 def visible_results(store):
     results = storage.load_results()
-    results["jobs"] = [j for j in results.get("jobs", []) if not is_hidden(j, store)]
+    results["jobs"] = [{k: v for k, v in j.items() if k != "description"}
+                       for j in results.get("jobs", []) if not is_hidden(j, store)]
     return results
 
 
@@ -243,6 +265,124 @@ def search():
     results = run_search(store)
     storage.save_results(results)
     return visible_results(storage.load_store())
+
+
+def find_job(key):
+    job = next((j for j in storage.load_results().get("jobs", []) if j["key"] == key), None)
+    if not job:
+        raise HTTPException(404, "This job is no longer in your results. Search again.")
+    return job
+
+
+def job_with_description(key, pasted):
+    job = find_job(key)
+    if pasted.strip():
+        storage.save_description(key, pasted.strip())
+        return job, pasted.strip(), "pasted"
+    text, origin = find_description(job)
+    if origin == "page":
+        # Keep it, so the download uses the same text without asking the site again.
+        storage.save_description(key, text)
+    return job, text, origin
+
+
+@app.post("/api/cv/check")
+def check_resume(query: ResumeCheck):
+    """What the resume for this job would contain, and what the job asks for that is missing."""
+    if not (query.fresh or query.text or query.ai):
+        try:
+            resume = saved_resume(query.key)
+        except cvmaker.CVMakerError as e:
+            raise HTTPException(e.status, str(e))
+        if resume:
+            return {"need_description": False,
+                    "saved": {"name": resume["name"], "score": resume["score"], "url": cvmaker.editor_url(resume["id"])}}
+    job, text, origin = job_with_description(query.key, query.text)
+    if not text:
+        if origin == "closed":
+            message = (f"{job['source']} says this job page no longer exists, so the job is probably closed. "
+                       "If you still have the description, paste it here.")
+        else:
+            message = (f"{job['source']} did not give us the full description of this job. "
+                       "Open the job page, copy the description and paste it here.")
+        return {"need_description": True, "message": message}
+    store = storage.load_store()
+    try:
+        match = cvmaker.match(job["title"], text, known=(store["profile"] or {}).get("skills") or [],
+                              confirmed=store["confirmed_skills"],
+                              extra=store["confirmed_skills"],  # Some are not in CVMaker's dictionary.
+                              ai=query.ai)
+    except cvmaker.CVMakerError as e:
+        raise HTTPException(e.status, str(e))
+    match.pop("data", None)
+    match.pop("settings", None)
+    return {"need_description": False, "description_source": origin, **match}
+
+
+def tailored_resume(query):
+    """Returns the job, its description and CVMaker's tailored resume, and remembers confirmed skills."""
+    job, text, _ = job_with_description(query.key, query.text)
+    if not text:
+        raise HTTPException(400, "Paste the job description first.")
+    store = storage.load_store()
+    skip = {s.lower() for s in query.skip}
+    confirmed = [s for s in dict.fromkeys(store["confirmed_skills"] + query.confirmed) if s.lower() not in skip]
+    match = cvmaker.match(job["title"], text, known=(store["profile"] or {}).get("skills") or [],
+                          confirmed=confirmed, skip=query.skip, extra=query.extra)
+    if confirmed != store["confirmed_skills"]:
+        store = storage.load_store()
+        store["confirmed_skills"] = confirmed
+        storage.save_store(store)
+    return job, text, match
+
+
+def pdf_response(job, data, settings):
+    name = data["basics"]["name"] or "Resume"
+    filename = re.sub(r"[^A-Za-z0-9]+", "_", f"{name} {job['company']} {job['title']}").strip("_")[:100]
+    return Response(cvmaker.pdf(data, settings, filename), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'})
+
+
+@app.post("/api/cv/download")
+def download_resume(query: ResumeDownload):
+    try:
+        job, _, match = tailored_resume(query)
+        return pdf_response(job, match["data"], match["settings"])
+    except cvmaker.CVMakerError as e:
+        raise HTTPException(e.status, str(e))
+
+
+@app.post("/api/cv/edit")
+def edit_resume(query: ResumeDownload):
+    """Creates the resume in CVMaker and returns the link to its editor."""
+    try:
+        job, text, match = tailored_resume(query)
+        old = storage.load_store()["cvmaker_resumes"].get(query.key) or {}
+        ids = cvmaker.create_resume(job, text, match, old.get("job", ""))
+    except cvmaker.CVMakerError as e:
+        raise HTTPException(e.status, str(e))
+    store = storage.load_store()
+    store["cvmaker_resumes"][query.key] = ids
+    storage.save_store(store)
+    return {"url": cvmaker.editor_url(ids["resume"])}
+
+
+def saved_resume(key):
+    ids = storage.load_store()["cvmaker_resumes"].get(key) or {}
+    return cvmaker.find_resume(ids.get("resume"))
+
+
+@app.post("/api/cv/saved/download")
+def download_saved_resume(query: JobKey):
+    """The version edited in CVMaker, exactly as it is there now."""
+    job = find_job(query.key)
+    try:
+        resume = saved_resume(query.key)
+        if not resume:
+            raise HTTPException(404, "This resume was deleted in CVMaker. Close this window and try again.")
+        return pdf_response(job, resume["data"], resume["settings"])
+    except cvmaker.CVMakerError as e:
+        raise HTTPException(e.status, str(e))
 
 
 def remember(bucket, job):

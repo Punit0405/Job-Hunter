@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import JobCard from "./JobCard.jsx";
 
-export default function Results({ results, hasProfile, searching, onHide, onApplied, onHideCompany, onReferral }) {
+export default function Results({ results, hasProfile, searching, onHide, onApplied, onHideCompany, onReferral, onResume }) {
   const [filter, setFilter] = useState("");
   const [source, setSource] = useState("all");
   const [sort, setSort] = useState("score");
@@ -124,6 +124,7 @@ export default function Results({ results, hasProfile, searching, onHide, onAppl
             onApplied={onApplied}
             onHideCompany={onHideCompany}
             onReferral={onReferral}
+            onResume={onResume}
           />
         ))}
       </div>

@@ -12,7 +12,7 @@ function scoreClass(score) {
   return "score low";
 }
 
-export default function JobCard({ job, onHide, onApplied, onHideCompany, onReferral }) {
+export default function JobCard({ job, onHide, onApplied, onHideCompany, onReferral, onResume }) {
   return (
     <article className="job">
       <div className={scoreClass(job.score)} title="How well this job matches your resume">
@@ -46,6 +46,9 @@ export default function JobCard({ job, onHide, onApplied, onHideCompany, onRefer
         <a className="btn primary" href={job.url} target="_blank" rel="noreferrer">
           Apply ↗
         </a>
+        <button className="btn" onClick={() => onResume(job)} title="Make a resume for this job with CVMaker">
+          ⬇ Download resume
+        </button>
         <button className="btn referral" onClick={() => onReferral(job)}>
           ✉ Referral
         </button>

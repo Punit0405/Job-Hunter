@@ -107,7 +107,7 @@ def make_job(source, title, company, url, location="", posted=None, description=
         "location": (location or "").strip(),
         "url": url,
         "posted_at": posted.isoformat() if posted else None,
-        "description": (description or "")[:6000],
+        "description": (description or "")[:20000],
         "tags": tags or [],
         "min_exp": min_exp,
         "max_exp": max_exp,

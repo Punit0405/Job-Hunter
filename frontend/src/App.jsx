@@ -7,6 +7,7 @@ import Results from "./components/Results.jsx";
 import SavedLists from "./components/SavedLists.jsx";
 import ReferralSettingsCard from "./components/ReferralSettingsCard.jsx";
 import ReferralModal from "./components/ReferralModal.jsx";
+import ResumeModal from "./components/ResumeModal.jsx";
 
 export default function App() {
   const [state, setState] = useState(null);
@@ -15,6 +16,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [referralJob, setReferralJob] = useState(null);
+  const [resumeJob, setResumeJob] = useState(null);
 
   useEffect(() => {
     api.getState().then(setState).catch((e) => setError(e.message));
@@ -143,6 +145,7 @@ export default function App() {
               onApplied={markApplied}
               onHideCompany={hideCompany}
               onReferral={setReferralJob}
+              onResume={setResumeJob}
             />
           )}
           {tab !== "jobs" && <SavedLists tab={tab} state={state} run={run} update={update} />}
@@ -152,6 +155,7 @@ export default function App() {
       {referralJob && state.profile && (
         <ReferralModal job={referralJob} profile={state.profile} onClose={() => setReferralJob(null)} />
       )}
+      {resumeJob && <ResumeModal key={resumeJob.key} job={resumeJob} onClose={() => setResumeJob(null)} />}
     </div>
   );
 }

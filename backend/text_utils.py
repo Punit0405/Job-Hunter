@@ -4,13 +4,21 @@ import re
 from skills import SKILLS
 
 
+BLOCK_TAG = re.compile(r"<(?:/?(?:p|div|ul|ol|li|h[1-6]|tr|section)\b[^>]*|br\s*/?)>", re.I)
+
+
 def clean_html(raw):
+    """HTML to text, one line per paragraph or list item. CVMaker needs the lines to tell
+    required skills from nice-to-have ones."""
     if not raw:
         return ""
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I)
+    if BLOCK_TAG.search(text):
+        text = BLOCK_TAG.sub("\n", re.sub(r"\s+", " ", text))
     text = re.sub(r"<[^>]+>", " ", text)
     text = html.unescape(text)
-    return re.sub(r"\s+", " ", text).strip()
+    lines = (re.sub(r"\s+", " ", line).strip() for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 def normalize(text):
